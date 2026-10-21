@@ -2,6 +2,12 @@
 
 English | [Русский](https://github.com/Dark-V/D103CN_root/wiki/SSH-ru)
 
+> [!CAUTION]
+> Unofficial educational/research software, provided AS IS. **Use at your own risk:** permanent bricking, data loss and electrical/battery damage are possible. Root, safe operation, compatibility, restoration, support and repair are not guaranteed.
+
+> [!IMPORTANT]
+> **After obtaining SSH access, block the vacuum's Internet/WAN access on the router/firewall (IPv4 and IPv6), preserving required LAN access. Never expose SSH to the Internet.** The addon does not block the factory cloud or configure your router.
+
 ## Prerequisites
 
 This is **stage two**: UART root must already work in the original OS. This package alone does not root a locked vacuum through USB. Do not expose port 22 to the WAN or reuse shared factory host keys.
@@ -55,9 +61,9 @@ HTTP traffic stays on the local AP between the vacuum and PC, not the Internet. 
 
 The installer checks the model, expected UART singleton hook, package integrity, permissions, unused port, and binary execution. It creates `/data/d103-ssh`, generates a **unique Ed25519 host key on the robot**, backs up device.conf, and adds a separate background startup line. It does not change the root password, boot/rootfs, or thermal protection, and refuses to overwrite an existing installation. systemd, `pkg`, and `apt` are not required.
 
-## 3. Home-router Wi-Fi (optional)
+## 3. Home-router Wi-Fi and Internet isolation
 
-If you want local-only operation, block the device's WAN access on your router first. Preserve LAN/DHCP access; the SSH LAN filter alone **does not block cloud traffic or DNS**. Account for IPv6 and firewall rule order; do not copy a generic rule without understanding your own bridging/routing.
+Before connecting the vacuum to your home router, block its Internet/WAN access; if it is already connected, apply the block now. This is required by this guide, not an optional effect of installing SSH. Preserve only required LAN/DHCP access, cover IPv4 and IPv6, and verify the result. The SSH LAN filter alone **does not block cloud traffic or DNS**. Account for firewall rule order and your actual bridging/routing; do not copy an unverified generic rule.
 
 In UART:
 
@@ -94,7 +100,7 @@ id
 hostname
 ```
 
-Expected: `uid=0(root)` on `r2405_release`. Then perform a **normal reboot** and test login again using the same key. Do not claim verified SSH persistence until that check passes. OTA/reset may modify the hook. Login on the first device is confirmed; this final reboot check is not yet recorded in the release status.
+Expected: `uid=0(root)` on `r2405_release`. **After this first successful SSH login, make sure the vacuum is disconnected from the Internet/WAN while local SSH still works.** If the block was set beforehand, verify it still applies. Do not forward port 22 from WAN. Then perform a **normal reboot** and test login again using the same key. Do not claim verified SSH persistence until that check passes. OTA/reset may modify the hook. Login on the first device is confirmed; this final reboot check is not yet recorded in the release status.
 
 If it fails, check power/network, `netstat -lnt`, and `/tmp/d103-ssh.log` through UART. An unsupported subnet cannot be fixed by changing a password. `Connection refused` means no listener/a different address; a timeout may indicate AP, routing, or firewall issues rather than a broken key.
 

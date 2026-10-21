@@ -1,6 +1,6 @@
 # Migration record
 
-Publication target, 2026-10-21: after deleting the previous repository, the owner created `Dark-V/D103CN_root`. The minimal runtime has nine files and starts with a fresh initial commit; old repository history is not imported. Research/source listings and optional SSH support are kept separately in this Wiki. Current navigation and SSH support links target the new repository; archived source listings remain verbatim.
+Publication target, 2026-10-21: after deleting the previous repository, the owner created `Dark-V/D103CN_root`. The minimal runtime has ten files, including the requested `.license` copy of MIT, and starts with a fresh initial commit; old repository history is not imported. Research/source listings and optional SSH support are kept separately in this Wiki. Current navigation and SSH support links target the new repository; archived source listings remain verbatim. Educational/use-at-own-risk warnings and mandatory Internet isolation after obtaining SSH are documented in both languages.
 
 Public documentation/research was migrated from pre-cleanup commit `fd3918f4be6be1f790e89043a7e09232d72b1150` (provenance identifier). At the owner's request, `main` was subsequently reset to a parentless payload commit. The research source listings are preserved directly in this Wiki, independently of the old Git history. No private workspace, firmware, NAND dump, credentials, owner keys or personalized write plans were copied.
 

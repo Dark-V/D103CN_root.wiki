@@ -2,7 +2,13 @@
 
 **Original successful rooting: firmware `4.5.6_1409`, board `R2405 v4`, Athena Linux `r2405_release`. Portable v2 is not hardware-verified.**
 
-The minimal root runtime lives in [Dark-V/D103CN_root](https://github.com/Dark-V/D103CN_root). This Wiki holds research, source listings and optional SSH support, separate from the nine-file root runtime. [Русская навигация](Home-ru).
+> [!CAUTION]
+> Unofficial educational/research project. **Use at your own risk.** Rooting may permanently brick the device, destroy data or cause electrical/battery hazards. There is no guarantee of success, safe operation or recovery, and no promise of support, repair or replacement. Software is provided AS IS under [MIT](https://github.com/Dark-V/D103CN_root/blob/main/LICENSE).
+
+> [!IMPORTANT]
+> **After obtaining SSH access, block the vacuum's Internet/WAN access on your router/firewall, for both IPv4 and IPv6.** Preserve required LAN access and never expose SSH to the Internet. The SSH addon does not perform this isolation for you.
+
+The minimal root runtime lives in [Dark-V/D103CN_root](https://github.com/Dark-V/D103CN_root). This Wiki holds research, source listings and optional SSH support, separate from the ten-file root runtime. [Русская навигация](Home-ru).
 
 ## Use the payload
 
