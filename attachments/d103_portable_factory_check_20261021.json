@@ -1,0 +1,9 @@
+{
+  "passed": true,
+  "factory_components_matched": 3,
+  "DDR_sections_matched": 5,
+  "source": "existing physical capture",
+  "USB_opened": false,
+  "emulation_run": false,
+  "firmware_executed": false
+}

@@ -1,0 +1,8 @@
+{
+  "passed": true,
+  "real_public_cli_offline_extraction": true,
+  "files_matched": 5,
+  "USB_opened": false,
+  "emulation_run": false,
+  "ARM_executed": false
+}

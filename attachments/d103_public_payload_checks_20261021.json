@@ -1,0 +1,24 @@
+{
+  "passed": true,
+  "public_entrypoint_sha256": "08db6df7f5d99477773736b6f2395040e61619584445d947a02678f87fa3bf40",
+  "payload_sha256": "4ba56f8348d23b14c59b59c6395ba682ca037ee8a8abbaa85b686c6a20254364",
+  "public_files": 9,
+  "real_captures": [
+    {
+      "real_capture": "d103_nftl_20261020_fel0828",
+      "metadata_pages": 46,
+      "matched": true
+    },
+    {
+      "real_capture": "d103_nftl",
+      "metadata_pages": 124,
+      "matched": true
+    }
+  ],
+  "own_factory_inputs_loaded": true,
+  "factory_ELF_required": false,
+  "hardware_verified_v2": false,
+  "USB_opened": false,
+  "emulation_run": false,
+  "firmware_executed": false
+}
