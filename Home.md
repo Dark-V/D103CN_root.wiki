@@ -1,5 +1,7 @@
 # D103CN documentation and research
 
+**Original successful rooting: firmware `4.5.6_1409`, board `R2405 v4`, Athena Linux `r2405_release`. Portable v2 is not hardware-verified.**
+
 The minimal root runtime lives in [Dark-V/D103CN_root](https://github.com/Dark-V/D103CN_root). This Wiki holds research, source listings and optional SSH support, separate from the nine-file root runtime. [Русская навигация](Home-ru).
 
 ## Use the payload

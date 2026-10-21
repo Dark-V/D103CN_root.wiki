@@ -12,7 +12,7 @@ py -3 exploit.py
 py -3 exploit.py --capture --out ../D103CN-private/backup-01
 ```
 
-Without `--capture`, this prints a plan only. With that flag, it uploads the project's reader to SRAM and executes it: a real hardware operation, but the reader contains no NAND PROGRAM/ERASE. The previously tested reader, SHA-256 `299109afbc3da067a0f7776f07ee21d83ab02fd4773c57836df6a8e8bf9edea4`, is embedded in `payload.json`. The new PC wrapper and v2 writer have not been hardware-tested; see the main README before any PREPARE/APPLY command.
+Without hardware flags, this prints a plan only. `--capture` uploads the project's reader to SRAM and executes it: a real hardware operation, but the reader contains no NAND PROGRAM/ERASE. The previously tested reader, SHA-256 `299109afbc3da067a0f7776f07ee21d83ab02fd4773c57836df6a8e8bf9edea4`, is embedded in `payload.json`. The new PC wrapper and v2 writer have not been hardware-tested; see the main README before any PREPARE/APPLY command.
 
 Output includes `nand.raw.bin`, `.range.json`, `.hashes.jsonl`, and `receipt.json`. Progress displays pages, percentage, speed, and ETA. The complete raw capture is 285212672 bytes, including 128 OOB bytes per page, not a decoded logical ext4 image. A backup is incomplete until `complete=true`.
 
@@ -20,7 +20,15 @@ Output includes `nand.raw.bin`, `.range.json`, `.hashes.jsonl`, and `receipt.jso
 py -3 exploit.py --verify-backup ../D103CN-private/backup-01/receipt.json
 ```
 
-PIPE errors, timeouts, or sleep leave partial files intact. There are no automatic retries or resume: separate sessions must not be silently combined. Do not boot the stock OS between pieces or treat sampling as proof that the entire NAND remained unchanged. Use a new directory for a new full acquisition. The first device disconnected after approximately 30 minutes, so a backup may not fit into one session. This release does not yet automate the checked multi-session continuation procedure.
+PIPE errors, timeouts, or sleep leave partial files and a prefix receipt intact. The first device left FEL after roughly 20–30 minutes; one uninterrupted full capture is not required. Return it to fresh FEL, without normally booting the stock OS, then explicitly continue the same capture:
+
+```powershell
+py -3 exploit.py --resume-capture ../D103CN-private/backup-01
+```
+
+Every saved chunk is checked locally; up to 256 captured pages in 32 batches are read again from the device before appending after the verified prefix. A mismatch or unjournaled/corrupt tail is a refusal, not permission to truncate it. Earlier receipts/sample checks are preserved. This does not prove unchanged full media or an atomic multi-session snapshot. USB errors stop the operation; there is no automatic retry. **This resume workflow has not yet been hardware-tested.**
+
+A full backup is the default for PREPARE/APPLY. If the owner deliberately accepts less recovery coverage, a verified prefix of at least 4096 physical pages can supply the factory inputs. Add `--accept-partial-backup` to both PREPARE and APPLY; the latter additionally requires interactive `WRITE <sector> WITHOUT FULL BACKUP` approval. Full-backup APPLY also asks for `WRITE <sector>`. No flag or piped input silently approves the write. Live target/metadata checks, same RAM session, one-shot consumption and the ERASE prohibition remain. A partial capture is explicitly recorded as incomplete, not described as restorable full NAND. See the main README for the complete commands.
 
 Copy the backup and journal to a separate physical medium. Raw NAND contains tokens, settings, identifiers, maps, and other personal data. Do not publish it, even "for diagnostics".
 

@@ -29,7 +29,7 @@ Only parsing of actual saved bytes, compilation/ELF inspection and shell/Python 
 ```json
 {
   "passed": true,
-  "public_entrypoint_sha256": "08db6df7f5d99477773736b6f2395040e61619584445d947a02678f87fa3bf40",
+  "public_entrypoint_sha256": "d262589e62ed353b94da97e22ea2024418449861aff917555cb37eba924a1df1",
   "payload_sha256": "4ba56f8348d23b14c59b59c6395ba682ca037ee8a8abbaa85b686c6a20254364",
   "public_files": 9,
   "real_captures": [
@@ -50,6 +50,52 @@ Only parsing of actual saved bytes, compilation/ELF inspection and shell/Python 
   "USB_opened": false,
   "emulation_run": false,
   "firmware_executed": false
+}
+```
+
+### d103_resume_approval_checks_20261021.json
+
+```json
+{
+  "passed": true,
+  "real_saved_capture_checks": [
+    {
+      "actual_saved_pages": 128,
+      "prefix_hash_verified": true,
+      "sample_batches_bounded": 16,
+      "source_unchanged": true
+    },
+    {
+      "actual_saved_pages": 131072,
+      "prefix_hash_verified": true,
+      "sample_batches_bounded": 32,
+      "source_unchanged": true
+    }
+  ],
+  "noninteractive_approval_refused": true,
+  "approval_before_USB_and_consumed_marker": true,
+  "hardware_resume_tested": false,
+  "NAND_write_tested": false,
+  "USB_opened": false,
+  "emulation_run": false
+}
+```
+
+### d103_partial_factory_checks_20261021.json
+
+```json
+{
+  "passed": true,
+  "physical_prefix_pages": 4096,
+  "matched_factory_files": 5,
+  "input_is_actual_saved_capture_prefix": true,
+  "source_unchanged": true,
+  "partial_requires_explicit_authorization": true,
+  "append_function_preserved_real_prefix": true,
+  "verified_pages_after_append": 4104,
+  "USB_opened": false,
+  "ARM_executed": false,
+  "emulation_run": false
 }
 ```
 
@@ -735,7 +781,7 @@ if __name__ == '__main__':
 
 ### work/d103_portable/transport.py
 
-SHA256: `98e871fcd6e7f75d8be6a20aa1d9a9875ef1bd7c84d40810b01aea346ec0b25b`
+SHA256: `a9b3470a5dbb3261df6f3b28b769755502ac15870357964ff6b02508144475ae`
 
 ```python
 """Bounded FEL transport. USB imported only by an explicit connection."""
@@ -781,38 +827,56 @@ def checksum(body):
         value = ((value ^ byte) * 16777619) & 0xffffffff
     return value
 
-def verify_backup(receipt, fresh=True):
-    record = json.loads(receipt.read_text(encoding='utf-8'))
-    if record.get('complete') is not True or record.get('fresh_fel_acquisition') is not True:
-        raise ValueError('Fresh complete physical backup required')
-    start = datetime.fromisoformat(record['started_utc'])
-    end = datetime.fromisoformat(record['completed_utc'])
-    now = datetime.now(timezone.utc)
-    if (start.tzinfo is None or end.tzinfo is None or not start <= end <= now or
-            fresh and now - start > timedelta(hours=6)):
-        raise ValueError('Backup timestamps invalid/stale')
-    raw = Path(record['raw_file']).resolve()
-    if raw.parent != receipt.resolve().parent:
-        raise ValueError('Backup/receipt must be colocated')
-    geometry = json.loads(raw.with_suffix(raw.suffix + '.range.json').read_text())
-    if geometry != {'first': 0, 'pages': 131072, 'stride': 2176, 'id': '98da901576160800'}:
-        raise ValueError('Wrong NAND geometry')
-    expected, digest = 0, hashlib.sha256()
+def inspect_prefix(raw):
+    """Validate every saved byte/chunk; a partial prefix is not a full backup."""
+    expected, batches, digest = 0, 0, hashlib.sha256()
     with raw.open('rb') as data, raw.with_suffix(raw.suffix + '.hashes.jsonl').open() as journal:
         for line in journal:
             item = json.loads(line)
-            if item['first'] != expected or not 1 <= item['count'] <= 8:
+            if (type(item['first']) is not int or type(item['count']) is not int or
+                    item['first'] != expected or not 1 <= item['count'] <= 8):
                 raise ValueError('Backup journal gap/overlap')
             body = data.read(item['count'] * 2176)
             if len(body) != item['count'] * 2176 or sha(body) != item['sha256']:
                 raise ValueError('Backup hash differs')
             digest.update(body)
             expected += item['count']
+            batches += 1
             if expected > 131072:
                 raise ValueError('Backup exceeds media')
-        if expected != 131072 or data.read(1) or digest.hexdigest() != record['sha256']:
-            raise ValueError('Backup incomplete/unverified')
-    return raw, record['sha256']
+        if data.read(1):
+            raise ValueError('Unjournaled backup bytes; preserve files and inspect, do not overwrite')
+    return {'pages_captured': expected, 'bytes': expected * 2176, 'batches': batches,
+            'sha256': digest.hexdigest(), 'complete': expected == 131072}
+
+
+def verify_backup(receipt, fresh=True, allow_partial=False):
+    record = json.loads(receipt.read_text(encoding='utf-8'))
+    if record.get('fresh_fel_acquisition') is not True:
+        raise ValueError('Own physical FEL capture receipt required')
+    raw = Path(record['raw_file']).resolve()
+    if raw.parent != receipt.resolve().parent:
+        raise ValueError('Backup/receipt must be colocated')
+    geometry = json.loads(raw.with_suffix(raw.suffix + '.range.json').read_text())
+    if geometry != {'first': 0, 'pages': 131072, 'stride': 2176, 'id': '98da901576160800'}:
+        raise ValueError('Wrong NAND geometry')
+    found = inspect_prefix(raw)
+    if not found['pages_captured']:
+        raise ValueError('Capture has no verified pages')
+    if record.get('sha256') is not None and found['sha256'] != record['sha256']:
+        raise ValueError('Backup receipt hash differs')
+    if record.get('complete') is True and not found['complete']:
+        raise ValueError('Receipt claims full backup but data is partial')
+    if not found['complete'] and not allow_partial:
+        raise ValueError('Backup is partial; resume it or explicitly use --accept-partial-backup')
+    start = datetime.fromisoformat(record['started_utc'])
+    end = datetime.fromisoformat(record.get('completed_utc') or record.get('last_capture_utc') or
+                                 record.get('resumed_utc') or record['started_utc'])
+    now = datetime.now(timezone.utc)
+    if (start.tzinfo is None or end.tzinfo is None or not start <= end <= now or
+            fresh and now - start > timedelta(hours=6)):
+        raise ValueError('Backup timestamps invalid/stale')
+    return raw, found['sha256']
 
 class Fel:
     def __init__(self, ranges):
@@ -940,7 +1004,7 @@ def upload(fel, images):
 
 ### work/d103_portable/factory.py
 
-SHA256: `92906a3804ffc2090314746a7b7519b0196828f57756461a3c034ab6cb1a8097`
+SHA256: `5bac08c15fe071e6a5fbb72b69c2e79c40837df5e33ef905651fc4e1d37956e9`
 
 ```python
 """Extract pinned factory inputs from the owner's raw NAND capture, offline.
@@ -1119,8 +1183,10 @@ class Decode:
         import bchlib
         if sha(brom) != BROM_SHA256:
             raise ValueError('Unsupported BootROM')
-        if raw.stat().st_size != 131072 * 2176:
-            raise ValueError('Full 2048+128-byte physical capture required')
+        size = raw.stat().st_size
+        if size % 2176 or not 4096 <= size // 2176 <= 131072:
+            raise ValueError('Factory extraction requires at least the first 4096 physical pages with OOB')
+        self.pages = size // 2176
         self.stream = raw.open('rb')
         self.masks = [mask(seed) for seed in struct.unpack_from('<128H', brom, 0xb3ac)]
         self.bch32 = bchlib.BCH(32, 0x5803, swap_bits=True)
@@ -1130,8 +1196,8 @@ class Decode:
         self.stream.close()
 
     def raw_page(self, row):
-        if not 0 <= row < 131072:
-            raise ValueError('Physical read outside NAND')
+        if not 0 <= row < self.pages:
+            raise ValueError('Physical read outside captured prefix')
         self.stream.seek(row * 2176)
         body = self.stream.read(2176)
         if len(body) != 2176:
@@ -1260,7 +1326,7 @@ if __name__ == '__main__':
 
 ### work/d103_portable/acquisition.py
 
-SHA256: `d36dc53fa2ba81703336dc6163321617d456901eba7389cb84ca78ef1addea4e`
+SHA256: `086359f295bc918e2f46db8f63c801eda161e7f305b72dad20faa569627351cf`
 
 ```python
 """Pinned SRAM-only raw reader, used only by explicit hardware commands."""
@@ -1274,7 +1340,7 @@ import secrets
 import struct
 import time
 
-from transport import Fel, pin, private, sha
+from transport import Fel, pin, private, sha, inspect_prefix, verify_backup
 
 PAGES, STRIDE = 131072, 2176
 GEOMETRY = {'first': 0, 'pages': PAGES, 'stride': STRIDE, 'id': '98da901576160800'}
@@ -1325,34 +1391,80 @@ def physical_read(fel, first, count):
     return fel.read(0x30000, count * STRIDE)
 
 
-def capture(profile, folder):
+def append_chunk(output, journal, first, count, body):
+    """Append a completed read, never seek over/rewrite the saved prefix."""
+    if (not 0 <= first < PAGES or not 1 <= count <= 8 or first + count > PAGES or
+            len(body) != count * STRIDE or output.tell() != first * STRIDE):
+        raise ValueError('Append position/count differs; preserve capture without overwriting it')
+    output.write(body)
+    output.flush()
+    if output.tell() != (first + count) * STRIDE:
+        raise ValueError('Appended capture length differs')
+    journal.write(json.dumps({'first': first, 'count': count, 'sha256': sha(body)}) + '\n')
+    journal.flush()
+
+
+def capture(profile, folder, resume=False):
     folder = private(folder)
-    folder.mkdir(parents=True, exist_ok=False)
-    (folder / '.gitignore').write_text('*\n')
     raw = folder / 'nand.raw.bin'
-    raw.with_suffix('.bin.range.json').write_text(json.dumps(GEOMETRY, indent=2) + '\n')
-    receipt = {'complete': False, 'fresh_fel_acquisition': True, 'raw_file': str(raw),
-               'nand_program_or_erase': False, 'linux_booted': False,
-               'restore_verified': False, 'automatic_resume': False,
-               'reader_sha256': profile['physical_reader']['sha256'],
-               'started_utc': datetime.now(timezone.utc).isoformat()}
+    receipt_path = folder / 'receipt.json'
+    resume_from = 0
+    if resume:
+        # No truncation, replacement or guessed FF fill. An interrupted journal
+        # line/tail is a hard refusal, not permission to discard captured bytes.
+        saved_raw, saved_hash = verify_backup(receipt_path, fresh=False, allow_partial=True)
+        if saved_raw != raw.resolve():
+            raise ValueError('Resume receipt points to a different raw file')
+        state = inspect_prefix(raw)
+        if state['complete']:
+            print('BACKUP_ALREADY_COMPLETE. No USB opened.', flush=True)
+            return
+        resume_from = state['pages_captured']
+        previous = receipt_path.read_bytes()
+        receipt = json.loads(previous)
+        stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
+        # Read-only comparison BEFORE any append/receipt replacement.
+        samples = compare_live(profile, raw, saved_hash)
+        (folder / ('resume-samples-' + stamp + '.json')).write_text(json.dumps(samples, indent=2) + '\n')
+        (folder / ('receipt-before-resume-' + stamp + '.json')).write_bytes(previous)
+        receipt.update(single_power_session=False, atomic_snapshot_guaranteed=False,
+                       owner_requested_sampled_resume=True, resumed_from_page=resume_from,
+                       resumed_utc=datetime.now(timezone.utc).isoformat(), sample_verification=samples)
+        receipt.pop('failure_type', None)
+        print('RESUME_VERIFIED: continue from physical page %d; earlier bytes stay unchanged.' % resume_from, flush=True)
+    else:
+        folder.mkdir(parents=True, exist_ok=False)
+        (folder / '.gitignore').write_text('*\n')
+        raw.with_suffix('.bin.range.json').write_text(json.dumps(GEOMETRY, indent=2) + '\n')
+        receipt = {'complete': False, 'fresh_fel_acquisition': True, 'raw_file': str(raw),
+                   'nand_program_or_erase': False, 'linux_booted': False,
+                   'restore_verified': False, 'automatic_resume': False,
+                   'single_power_session': True, 'atomic_snapshot_guaranteed': False,
+                   'reader_sha256': profile['physical_reader']['sha256'],
+                   'started_utc': datetime.now(timezone.utc).isoformat()}
     fel, started = None, time.monotonic()
     try:
         fel, brom = open_reader(profile)
-        (folder / 'brom.bin').write_bytes(brom)
+        if resume:
+            if (folder / 'brom.bin').read_bytes() != brom:
+                raise ValueError('Saved/live BootROM differs')
+        else:
+            (folder / 'brom.bin').write_bytes(brom)
         digest = hashlib.sha256()
-        with raw.open('xb') as output, raw.with_suffix('.bin.hashes.jsonl').open('x') as journal:
-            for first in range(0, PAGES, 8):
-                body = physical_read(fel, first, 8)
-                output.write(body)
-                output.flush()
-                journal.write(json.dumps({'first': first, 'count': 8, 'sha256': sha(body)}) + '\n')
-                journal.flush()
+        if resume:
+            with raw.open('rb') as saved:
+                for chunk in iter(lambda: saved.read(1024 * 1024), b''):
+                    digest.update(chunk)
+        with raw.open('ab' if resume else 'xb') as output, raw.with_suffix('.bin.hashes.jsonl').open('a' if resume else 'x') as journal:
+            for first in range(resume_from, PAGES, 8):
+                count = min(8, PAGES - first)
+                body = physical_read(fel, first, count)
+                append_chunk(output, journal, first, count, body)
                 digest.update(body)
-                completed = first + 8
-                if completed % 256 == 0:
+                completed = first + count
+                if (completed - resume_from) % 256 == 0 or completed == PAGES:
                     elapsed = time.monotonic() - started
-                    speed = completed * STRIDE / max(elapsed, 0.001)
+                    speed = (completed - resume_from) * STRIDE / max(elapsed, 0.001)
                     eta = (PAGES - completed) * STRIDE / max(speed, 1)
                     print('Backup %d/%d (%.1f%%) | %.1f KiB/s | ETA %.0fs' %
                           (completed, PAGES, completed / PAGES * 100, speed / 1024, eta), flush=True)
@@ -1367,18 +1479,28 @@ def capture(profile, folder):
         receipt['failure_type'] = type(error).__name__
         raise
     finally:
-        (folder / 'receipt.json').write_text(json.dumps(receipt, indent=2) + '\n')
+        # Preserve a useful VERIFIED prefix receipt on normal USB disconnect.
+        # If an OS/file error damaged the local journal, do not bless its tail.
+        try:
+            prefix = inspect_prefix(raw)
+            receipt.update(prefix, last_capture_utc=datetime.now(timezone.utc).isoformat())
+            if not prefix['complete'] and prefix['pages_captured']:
+                print('CAPTURE_PARTIAL: %d verified pages saved. After fresh FEL use --resume-capture "%s"' %
+                      (prefix['pages_captured'], folder), flush=True)
+        except (OSError, ValueError) as error:
+            receipt.update(complete=False, prefix_verification_error=type(error).__name__)
+        receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
         if fel is not None:
             fel.close()
 
 
 def compare_live(profile, raw, expected_sha256):
     """Always perform fresh actual reads; never trust an external sample JSON."""
-    if raw.stat().st_size != PAGES * STRIDE:
-        raise ValueError('Incomplete physical capture')
-    starts = {0, 256, 512, 1280, 2048, 2816, PAGES - 8}
-    while len(starts) < 32:
-        starts.add(secrets.randbelow(PAGES // 8) * 8)
+    size = raw.stat().st_size
+    pages = size // STRIDE
+    if size % STRIDE or pages < 8 or pages > PAGES:
+        raise ValueError('Physical comparison requires a nonempty verified prefix')
+    starts = sample_starts(pages)
     fel, results = None, []
     try:
         fel, _ = open_reader(profile)
@@ -1390,18 +1512,37 @@ def compare_live(profile, raw, expected_sha256):
                 if body != expected:
                     raise ValueError('Live physical sample differs from backup; no write allowed')
                 results.append({'first': first, 'pages': 8, 'sha256': sha(body)})
-                print('Backup/device sample match: %d/32 batches' % len(results), flush=True)
+                print('Backup/device sample match: %d/%d batches' % (len(results), len(starts)), flush=True)
         fel.version()
     finally:
         if fel is not None:
             fel.close()
-    return {'all_samples_match': True, 'pages_checked': 256, 'raw_sha256': expected_sha256,
+    return {'all_samples_match': True, 'pages_checked': len(starts) * 8, 'captured_pages': pages,
+            'raw_sha256': expected_sha256, 'full_media_identity_proven': False,
             'sample_batches': results, 'checked_utc': datetime.now(timezone.utc).isoformat()}
+
+
+def sample_starts(pages):
+    """Up to 32 bounded batches, distributed over the ACTUAL captured prefix."""
+    if type(pages) is not int or not 8 <= pages <= PAGES:
+        raise ValueError('Wrong captured prefix geometry')
+    batches = pages // 8
+    # Include known factory-copy starts if present, and the captured tail.
+    starts = {p for p in (0, 256, 512, 1280, 2048, 2816, (batches - 1) * 8) if p + 8 <= pages}
+    total = min(32, batches)
+    for slot in range(total):
+        if len(starts) >= total:
+            break
+        first, last = slot * batches // total, (slot + 1) * batches // total
+        starts.add((first + secrets.randbelow(last - first)) * 8)
+    while len(starts) < total:
+        starts.add(secrets.randbelow(batches) * 8)
+    return sorted(starts)
 ```
 
 ### work/d103_portable/portable.py
 
-SHA256: `84ecadd50883055be8777ef9d393f346f205e7421c0fea29d30612e5df18b718`
+SHA256: `39a4334d5d9cfa0865a0c6be0bfc5f662ae38e9a5b6ad4c888378406872b92c8`
 
 ```python
 """Experimental per-device FEL planner and single-page stock-OS UART writer.
@@ -1520,12 +1661,20 @@ def verify_guards(fel, nonce, guards):
 
 def prepare(args):
     build, images, trainer, brom = load_images(args.inputs)
-    raw, backup_hash = verify_backup(args.backup)
+    raw, backup_hash = verify_backup(args.backup, allow_partial=args.accept_partial_backup)
+    backup_pages = raw.stat().st_size // 2176
+    if backup_pages < 4096:
+        raise ValueError('At least the first 4096 verified physical pages are needed for factory inputs')
+    complete_backup = backup_pages == 131072
+    if not complete_backup:
+        print('WARNING: partial backup (%d/131072 pages). APPLY will require separate explicit approval.' % backup_pages, flush=True)
     session = private(args.session)
     session.mkdir(parents=True, exist_ok=False)
     nonce = secrets.randbits(32)
     receipt = {'prepared': False, 'nonce': nonce, 'payload_sha256': PAYLOAD_SHA256,
                'inputs': str(private(args.inputs)), 'backup': str(args.backup.resolve()),
+               'backup_sha256': backup_hash, 'backup_pages': backup_pages,
+               'backup_complete': complete_backup,
                'hardware_verified_release': False, 'emulation_run': False}
     fel = None
     try:
@@ -1602,7 +1751,17 @@ def apply(args):
     if plan['format'] != 2 or plan['live_guards_verified'] is not True:
         raise ValueError('Live guard checks missing')
     _, images, trainer, brom = load_images(Path(receipt['inputs']))
-    verify_backup(Path(receipt['backup']))
+    raw, backup_hash = verify_backup(Path(receipt['backup']), allow_partial=args.accept_partial_backup)
+    backup_pages = raw.stat().st_size // 2176
+    if backup_hash != receipt.get('backup_sha256') or backup_pages != receipt.get('backup_pages'):
+        raise ValueError('Backup changed after PREPARE; prepare again from fresh FEL')
+    partial = backup_pages != 131072
+    if partial and (not args.accept_partial_backup or receipt.get('backup_complete') is not False):
+        raise ValueError('Partial backup needs --accept-partial-backup and its own prepared session')
+    approval = confirm_apply(plan['logical_sector'], backup_pages, partial)
+    # Waiting for the human must not silently extend a powered RAM session.
+    if datetime.now(timezone.utc) - datetime.fromisoformat(receipt['prepared_utc']) >= timedelta(minutes=10):
+        raise ValueError('RAM session expired while waiting for approval; no write attempted')
     # Consume before any hardware action; never delete this marker for a retry.
     with (session / 'APPLY-CONSUMED').open('xb') as marker:
         marker.write(b'Consumed one-shot write attempt. Never retry this session.\n')
@@ -1610,7 +1769,9 @@ def apply(args):
         import os
         os.fsync(marker.fileno())
     nonce, fel = receipt['nonce'], None
-    result = {'passed': False, 'NAND_write_attempted': False, 'stock_OS_root_verified': False}
+    result = {'passed': False, 'NAND_write_attempted': False, 'stock_OS_root_verified': False,
+              'backup_complete': not partial, 'backup_pages': backup_pages,
+              'human_approval': approval, 'partial_backup_risk_accepted': partial}
     try:
         fel = connect(images, trainer)
         fel.version()
@@ -1644,12 +1805,29 @@ def apply(args):
             fel.close()
 
 
+def confirm_apply(sector, backup_pages, partial):
+    """A flag is not a yes: require a person in an interactive PC terminal."""
+    print('NAND WRITE APPROVAL: one logical 4096-byte page at sector %d; no ERASE.' % sector, flush=True)
+    print('Verified backup: %d/131072 physical pages. Full-brick restore is NOT verified.' % backup_pages, flush=True)
+    phrase = 'WRITE %d' % sector
+    if partial:
+        print('WARNING: NO FULL BACKUP. Uncaptured data cannot be restored from this capture.', flush=True)
+        phrase += ' WITHOUT FULL BACKUP'
+    if not sys.stdin.isatty():
+        raise ValueError('Interactive approval required; run APPLY directly in a PC terminal, not a pipe')
+    print('To approve, type exactly: ' + phrase, flush=True)
+    if input('Approval (anything else cancels): ').strip() != phrase:
+        raise ValueError('Write cancelled by owner; NAND was not touched')
+    return {'typed_phrase': phrase, 'approved_utc': datetime.now(timezone.utc).isoformat()}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--prepare', action='store_true')
     mode.add_argument('--apply', action='store_true')
     mode.add_argument('--capture', action='store_true', help='explicit hardware: full raw backup + BootROM')
+    mode.add_argument('--resume-capture', type=Path, metavar='BACKUP_DIRECTORY', help='fresh FEL: verify prefix + samples, then append')
     mode.add_argument('--verify-backup', type=Path, metavar='RECEIPT', help='offline integrity check, including old backups')
     mode.add_argument('--plan-snapshot', type=Path)
     mode.add_argument('--extract-factory', type=Path, metavar='RAW_BACKUP', help='offline: derive own factory inputs')
@@ -1660,10 +1838,13 @@ def main():
     parser.add_argument('--session', type=Path)
     parser.add_argument('--accept-unverified-hardware', action='store_true')
     parser.add_argument('--accept-nand-write', action='store_true')
+    parser.add_argument('--accept-partial-backup', action='store_true', help='explicitly permit PREPARE/APPLY with an incomplete verified prefix')
     args = parser.parse_args()
     if args.verify_backup:
-        raw, digest = verify_backup(args.verify_backup, fresh=False)
-        print(json.dumps({'complete': True, 'sha256': digest, 'bytes': raw.stat().st_size,
+        raw, digest = verify_backup(args.verify_backup, fresh=False, allow_partial=True)
+        print(json.dumps({'complete': raw.stat().st_size == 131072 * 2176,
+                          'pages_captured': raw.stat().st_size // 2176,
+                          'sha256': digest, 'bytes': raw.stat().st_size,
                           'USB_opened': False, 'restore_verified': False}, indent=2))
     elif args.plan_snapshot:
         if args.out is None:
@@ -1674,6 +1855,11 @@ def main():
             parser.error('--extract-factory requires --brom and new --out')
         profile = json.loads(pin(HERE / 'payload-v2.json', PAYLOAD_SHA256))
         extract(args.extract_factory, args.brom, private(args.out), profile)
+    elif args.resume_capture:
+        if args.out is not None or args.accept_nand_write:
+            parser.error('--resume-capture takes an existing backup directory, not --out/write authorization')
+        profile = json.loads(pin(HERE / 'payload-v2.json', PAYLOAD_SHA256))
+        capture(profile, args.resume_capture, resume=True)
     elif args.capture:
         if args.out is None or args.accept_nand_write:
             parser.error('--capture requires a new private --out and no write authorization')
@@ -2018,6 +2204,140 @@ report = {'passed': True, 'public_entrypoint_sha256': hashlib.sha256(entry.read_
           'USB_opened': False, 'emulation_run': False, 'firmware_executed': False}
 (ROOT / 'outputs/d103_public_payload_checks_20261021.json').write_text(json.dumps(report, indent=2) + '\n')
 print(json.dumps(report, indent=2))
+```
+
+### work/d103_portable/check_resume_and_approval.py
+
+SHA256: `144b05351b61366c4f5970b8afc735b17bef618d92517069fdd47b50ff940f75`
+
+```python
+"""Actual saved-byte parsing/selection and refusal of piped approval; no emulator."""
+from pathlib import Path
+import ast
+import hashlib
+import json
+import runpy
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+scope = runpy.run_path(str(ROOT / 'outputs/d103_public_payload_v2/exploit.py'), run_name='resume_offline_check')
+transport, acquisition = sys.modules['transport'], sys.modules['acquisition']
+cases = []
+for relative, expected_pages in [('outputs/d103_fel_v13/first128.raw.bin', 128),
+                                  ('outputs/d103_recovery/fresh_acquisitions/2026-10-20_evening_01/nand.raw.bin', 131072)]:
+    path = ROOT / relative
+    before = hashlib.sha256(path.read_bytes()).hexdigest()
+    result = transport.inspect_prefix(path)
+    assert result['pages_captured'] == expected_pages
+    assert result['complete'] == (expected_pages == 131072)
+    assert result['sha256'] == before
+    starts = acquisition.sample_starts(expected_pages)
+    assert len(starts) == min(32, expected_pages // 8) == len(set(starts))
+    assert all(0 <= start and start + 8 <= expected_pages for start in starts)
+    with path.open('rb') as saved:
+        for start in starts:
+            saved.seek(start * 2176)
+            assert len(saved.read(8 * 2176)) == 8 * 2176
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == before
+    cases.append({'actual_saved_pages': expected_pages, 'prefix_hash_verified': True,
+                  'sample_batches_bounded': len(starts), 'source_unchanged': True})
+if sys.stdin.isatty():
+    raise ValueError('This check must use noninteractive stdin; never type an approval in a test')
+try:
+    known_plan = json.loads((ROOT / 'outputs/d103_portable_plan_v2_20261021/plan.json').read_text())
+    scope['confirm_apply'](known_plan['logical_sector'], 128, True)
+except ValueError as error:
+    assert 'Interactive approval required' in str(error)
+else:
+    raise AssertionError('Noninteractive approval must be rejected')
+# Static ordering: consent precedes the durable marker and all USB connections.
+function = next(n for n in ast.walk(ast.parse((ROOT / 'work/d103_portable/portable.py').read_text()))
+                if isinstance(n, ast.FunctionDef) and n.name == 'apply')
+calls = [n for n in ast.walk(function) if isinstance(n, ast.Call)]
+approval = min(n.lineno for n in calls if isinstance(n.func, ast.Name) and n.func.id == 'confirm_apply')
+connection = min(n.lineno for n in calls if isinstance(n.func, ast.Name) and n.func.id == 'connect')
+marker = min(n.lineno for n in calls if isinstance(n.func, ast.Attribute) and n.func.attr == 'open')
+assert approval < marker < connection
+assert 'usb1' not in sys.modules and 'libusb_package' not in sys.modules and 'unicorn' not in sys.modules
+report = {'passed': True, 'real_saved_capture_checks': cases,
+          'noninteractive_approval_refused': True, 'approval_before_USB_and_consumed_marker': True,
+          'hardware_resume_tested': False, 'NAND_write_tested': False,
+          'USB_opened': False, 'emulation_run': False}
+(ROOT / 'outputs/d103_resume_approval_checks_20261021.json').write_text(json.dumps(report, indent=2) + '\n')
+print(json.dumps(report, indent=2))
+```
+
+### work/d103_portable/check_partial_factory.py
+
+SHA256: `c5de3658b2b75aa6ac1c1ddc13de7ed0bc7d84e4e0787cfe856f1a6049da50af`
+
+```python
+"""Extract from an ACTUAL saved 4096-page prefix; not generated NAND/CPU emulation."""
+from pathlib import Path
+import hashlib
+import json
+import runpy
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'work/arm_audit_deps'))
+folder = ROOT / 'outputs/d103_actual_prefix_factory_resume_check_20261021'
+folder.mkdir(exist_ok=False)
+raw = ROOT / 'outputs/d103_recovery/fresh_acquisitions/2026-10-20_evening_01/nand.raw.bin'
+prefix = folder / 'first4096.raw.bin'
+with raw.open('rb') as source:
+    actual = source.read(4096 * 2176)
+assert len(actual) == 4096 * 2176
+prefix.write_bytes(actual)
+sys.argv = ['exploit.py', '--extract-factory', str(prefix), '--brom', str(ROOT / 'outputs/d103_a50_brom.bin'),
+            '--out', str(folder / 'factory')]
+runpy.run_path(str(ROOT / 'outputs/d103_public_payload_v2/exploit.py'), run_name='__main__')
+known = ROOT / 'outputs/d103_portable_factory_from_raw_20261021'
+names = ('brom.bin', 'toc0.bin', 'u-boot.bin', 'soc-cfg.bin', 'dtb.dtb')
+assert all((folder / 'factory' / name).read_bytes() == (known / name).read_bytes() for name in names)
+assert prefix.read_bytes() == actual
+transport, acquisition = sys.modules['transport'], sys.modules['acquisition']
+source_record = raw.with_name('physical_backup_receipt.json')
+record = json.loads(source_record.read_text())
+record.update(complete=False, raw_file=str(prefix), bytes=len(actual),
+              sha256=hashlib.sha256(actual).hexdigest(), derived_prefix_for_offline_check=True)
+receipt = folder / 'receipt.json'
+receipt.write_text(json.dumps(record))
+prefix.with_suffix('.bin.range.json').write_bytes(raw.with_suffix('.bin.range.json').read_bytes())
+expected = 0
+with raw.with_suffix('.bin.hashes.jsonl').open() as original, prefix.with_suffix('.bin.hashes.jsonl').open('x') as journal:
+    for line in original:
+        item = json.loads(line)
+        assert item['first'] == expected
+        if expected + item['count'] > 4096:
+            break
+        journal.write(line)
+        expected += item['count']
+        if expected == 4096:
+            break
+assert expected == 4096
+assert transport.verify_backup(receipt, fresh=False, allow_partial=True) == (prefix, record['sha256'])
+try:
+    transport.verify_backup(receipt, fresh=False)
+except ValueError as error:
+    assert 'Backup is partial' in str(error)
+else:
+    raise AssertionError('Partial prefix must require explicit authorization')
+with raw.open('rb') as source:
+    source.seek(4096 * 2176)
+    actual_next_chunk = source.read(8 * 2176)
+with prefix.open('ab') as output, prefix.with_suffix('.bin.hashes.jsonl').open('a') as journal:
+    acquisition.append_chunk(output, journal, 4096, 8, actual_next_chunk)
+assert prefix.read_bytes() == actual + actual_next_chunk
+assert transport.inspect_prefix(prefix)['pages_captured'] == 4104
+assert 'usb1' not in sys.modules and 'libusb_package' not in sys.modules and 'unicorn' not in sys.modules
+report = {'passed': True, 'physical_prefix_pages': 4096, 'matched_factory_files': len(names),
+          'input_is_actual_saved_capture_prefix': True, 'source_unchanged': True,
+          'partial_requires_explicit_authorization': True,
+          'append_function_preserved_real_prefix': True, 'verified_pages_after_append': 4104,
+          'USB_opened': False, 'ARM_executed': False, 'emulation_run': False}
+(ROOT / 'outputs/d103_partial_factory_checks_20261021.json').write_text(json.dumps(report, indent=2) + '\n')
+print(json.dumps(report))
 ```
 
 ### work/d103_portable/native/core.c

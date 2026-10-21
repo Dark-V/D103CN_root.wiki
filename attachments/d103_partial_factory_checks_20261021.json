@@ -1,0 +1,13 @@
+{
+  "passed": true,
+  "physical_prefix_pages": 4096,
+  "matched_factory_files": 5,
+  "input_is_actual_saved_capture_prefix": true,
+  "source_unchanged": true,
+  "partial_requires_explicit_authorization": true,
+  "append_function_preserved_real_prefix": true,
+  "verified_pages_after_append": 4104,
+  "USB_opened": false,
+  "ARM_executed": false,
+  "emulation_run": false
+}
